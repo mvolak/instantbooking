@@ -17,8 +17,13 @@ Milestones so far:
   (json-render): availability pickers, day comparisons, booking lists. It picks
   the structure; every time, date and booking shown is bound to real tool
   results, and booking still goes through the signed M3 approval.
+- **M5 — X Distribution:** the same agent and capability over X (Vercel Chat
+  SDK + the official X adapter). Guests book in DMs and confirm by replying
+  CONFIRM, which the server checks. Public mentions get read-only answers. Off by
+  default; a local simulator exercises the whole path without X credentials.
 
-There is no authentication or external channel adapter yet.
+There is no customer authentication yet; X users are identified only by their
+verified X account.
 
 ## Stack
 
@@ -26,6 +31,7 @@ Node.js 24 · TypeScript (strict) · Next.js 16 App Router · React 19 · Tailwi
 lucide-react · Supabase PostgreSQL · [postgres.js](https://github.com/porsager/postgres) · Zod 4 ·
 Vercel AI SDK 7 (`ai`, `@ai-sdk/react`) via Vercel AI Gateway ·
 json-render 0.22 (`@json-render/core`, `@json-render/react`) ·
+Chat SDK 4.44 (`chat`, `@chat-adapter/x`, `@chat-adapter/state-pg`) ·
 Vitest + React Testing Library · Playwright
 
 ## Architecture
@@ -47,7 +53,8 @@ src/
 ├── ai/                      # Conversational adapter (M3) → capability
 │   ├── booking-tools.ts     #   AI SDK tools, approval policy, input refinement
 │   ├── booking-agent.ts     #   streamText turn → UI message stream
-│   ├── booking-instructions.ts  # system prompt with an authoritative calendar
+│   ├── channel-agent.ts     #   generateText turn for message channels (X), same tools/rules
+│   ├── booking-instructions.ts  # system prompt with an authoritative calendar, per channel
 │   ├── chat-handler.ts      #   POST /api/chat: config, rate limit, validation, bounds
 │   ├── secrets.ts           #   approval signing, idempotency keys, sealed credentials
 │   └── calendar.ts · config.ts · rate-limit.ts
@@ -61,7 +68,19 @@ src/
 │   ├── actions.ts           #   trusted handlers for the action allowlist
 │   ├── registry.tsx         #   React implementations of the catalog
 │   └── renderer.tsx         #   validated rendering with error containment
-├── app/api/                 # REST adapter: thin Route Handlers → capability (+ /api/chat)
+├── channels/                # Chat channels (M5)
+│   ├── principal.ts         #   ChannelPrincipal: verified external user
+│   ├── booking-approvals.ts #   server-enforced CONFIRM/CANCEL state machine
+│   └── x/
+│       ├── config.ts        #   X_CHANNEL_MODE off / simulator / live
+│       ├── bot.ts           #   Chat SDK + official X adapter wiring
+│       ├── conversation.ts  #   channel policy: DMs vs mentions, opt-out, limits, history
+│       ├── format.ts        #   plain-text X presentation
+│       ├── runtime.ts       #   production wiring (Postgres state, capability, model)
+│       └── simulator/       #   signed event builders, fake X API, dev simulator
+├── infrastructure/db/channel-repository.ts  # conversations, approvals, grants, events
+├── app/api/                 # REST adapter: thin Route Handlers → capability (+ /api/chat,
+│                            # /api/webhooks/x, /api/dev/x-sim in simulator mode)
 ├── app/page.tsx             # landing page (static content + booking widget)
 ├── lib/booking-client.ts    # typed, framework-free client for the REST API
 └── components/
@@ -81,7 +100,7 @@ tests/
 e2e/                         # Playwright smoke tests (real build + real DB, desktop + mobile)
 ```
 
-A future adapter (AI tool, Teams bot, …) calls the same `BookingCapability`
+Every adapter (REST, AI tools, the X channel, a future Teams bot) calls the same `BookingCapability`
 from `getBookingCapability()` and maps `BookingError.code` to its own medium,
 as `src/app/api/_lib/http.ts` does for HTTP.
 
@@ -176,6 +195,9 @@ The client already uses `prepare: false`, which the pooler requires.
 | `AI_GATEWAY_API_KEY` | for chat | Vercel AI Gateway key. On Vercel the deployment's OIDC token works instead. |
 | `CHAT_SIGNING_SECRET` | for chat | ≥ 32 random chars (`openssl rand -base64 32`). Signs booking approvals, derives idempotency keys and seals booking credentials. Same value on every instance; rotating it invalidates pending approvals. |
 | `BOOKING_AI_MODEL` | no | Gateway model id (default `anthropic/claude-haiku-5.5`, an economical tool-capable model). |
+
+The X channel (M5) adds `X_CHANNEL_MODE`, `X_PUBLIC_REPLIES` and, for live mode,
+the X credentials; see [`docs/x-setup.md`](docs/x-setup.md) and `.env.example`.
 
 The app doesn't need Supabase API keys (anon/service role), because it talks to
 Postgres directly. Without the two chat variables the chat panel answers
@@ -433,6 +455,27 @@ Generative UI (M4) is tested at every layer:
   progressive streaming, and the booking list with its empty state.
 - `e2e/generative-ui.spec.ts`: desktop and mobile, keyboard, overflow.
 
+The X channel (M5) is tested through the production path. Signed webhook
+requests go to the official adapter and the Chat SDK, then the orchestration,
+the approvals and the real booking engine on PostgreSQL. A scripted model
+(`generateText`) and the fake X API stand in for the LLM and X
+(`tests/helpers/x.ts`).
+- `tests/integration/x-channel.test.ts`:
+  - **Webhook:** CRC, valid and invalid signatures, duplicate and cross-instance
+    redelivery, self-message suppression.
+  - **Public mentions:** read-only tools, a reply threaded to the mention, an
+    attempt to extract a booking, public replies switched off.
+  - **DM flow:** availability, follow-up context, preparation with a
+    server-written summary, CONFIRM, sender and thread binding, repeated,
+    duplicated and racing CONFIRMs, CANCEL, expiry, changed details, conflicts
+    before and after preparation, idempotent replay.
+  - **Access and isolation:** per-principal booking access, isolated
+    conversations.
+  - **Robustness:** model failure, formatting and length, STOP/START.
+- `tests/unit/x-channel.test.ts`: formatter, configuration (off by default, no
+  simulator in production, live credentials), history bounds, channel
+  instructions, and the webhook being 404 while off.
+
 ## Landing page and booking widget (M2)
 
 - **Visible straight away:** the widget sits in the hero, beside the copy on
@@ -663,6 +706,105 @@ Set up as for M3, then in the chat:
 - **H. Plain conversation:** "What's a physiotherapy consultation?" gives a text
   answer with no card.
 
+## X channel (M5)
+
+One booking capability, another channel. X messages reach the same agent
+(model, instructions, tools, limits) and the same domain; only transport,
+presentation and confirmation differ.
+
+```text
+X mention / DM → POST /api/webhooks/x → official X adapter (signature, parsing)
+  → Chat SDK (de-duplication, self-message filter, per-thread queue)
+  → channels/x/conversation.ts (policy: DM vs public, STOP, rate limits, history)
+  → CONFIRM / CANCEL → channels/booking-approvals.ts → BookingCapability   (no model)
+  → anything else    → ai/channel-agent.ts (generateText) → booking tools → BookingCapability
+```
+
+**Two modes.**
+- **DMs** are the booking channel: services, natural-language availability,
+  follow-ups, slot choice, guest name, confirmation, "show my bookings". Replies
+  are plain text (X has no cards or buttons).
+- **Public mentions** get one short public reply, only with
+  `X_PUBLIC_REPLIES=on`. The model gets only `listServices`,
+  `findAvailableDates` and `findAvailableSlots`, so it can't book or reveal a
+  booking even if asked. It never asks for personal details and points to DMs
+  for booking. No history is kept, and errors stay silent rather than posting.
+
+**Approval over text.** The web card has no X equivalent, so confirmation is
+server-side application logic:
+1. In DMs, `createBooking` *prepares*: it checks the slot (`getSlot`) and
+   stores a pending approval. The approval is bound to the verified sender's X
+   user id, the DM thread, the exact slot and guest name, and the inbound event
+   id. It expires after 10 minutes and replaces any earlier pending one, so
+   changed details always need a fresh CONFIRM.
+2. The model's turn stops there. The server sends the summary ("Please confirm:
+   … Reply CONFIRM or CANCEL") from database data, not model text.
+3. `CONFIRM`/`CANCEL` (exact words) never go to the model.
+   - The server atomically claims that sender's own pending approval in that
+     thread, so it runs at most once.
+   - It books through `BookingCapability.createBooking` with an idempotency key
+     derived from the approval id, so retries map to the same booking.
+   - Conflicts come back from the database as "that time was just taken".
+   - CONFIRM with nothing pending, from another user, or after expiry books
+     nothing.
+
+**Identity and access.**
+- The principal is the X user id from the signed event, never from message text.
+- A confirmed DM booking grants that principal access: its management token is
+  sealed (AES-256-GCM) in `channel_booking_grants`.
+- `getBooking` and `listMyBookings` see only those grants, through the normal
+  capability check. The model sees booking details, never tokens.
+- Website bookings are not reachable from X, and there is no name lookup.
+
+**Reliability.**
+- Duplicate deliveries are dropped twice over: by the Chat SDK state
+  (Postgres, 24 h) and durably in `channel_events`, which stores ids and
+  outcomes but no message text.
+- The bot's own `dm.sent` echoes and posts from the bot account are ignored.
+- Messages arriving while a thread is busy are queued, not dropped.
+- History lives in Postgres, bounded to 30 messages starting at a user message.
+- A model failure sends a short apology and saves nothing. If it happens after
+  a booking was prepared, that approval is cancelled.
+- STOP opts out (one confirmation reply) and START opts back in.
+- Rate limit: 12 DMs per minute per user, 3 mentions per minute per user.
+
+### X simulator
+
+Run `X_CHANNEL_MODE=simulator npm run dev` (add `X_PUBLIC_REPLIES=on` for
+mentions) and open <http://localhost:3000/dev/x-simulator>.
+
+- Two users, Alice and Bob, each have a DM view, a mention button and a
+  **Deliver twice** option. A public timeline shows mentions and replies.
+- Each message is a signed X Activity event POSTed to the real
+  `/api/webhooks/x`.
+- The adapter's API calls go to a fake X API (`/api/dev/x-sim/api/2/...`),
+  which records the bot's DMs and replies and echoes `dm.sent` events back,
+  as X does.
+- Model calls (AI Gateway credits) and bookings are real.
+- **Reset** clears the transcript and the simulated users' history, approvals
+  and opt-outs. Bookings stay.
+
+The simulator and its routes return 404 unless the mode is `simulator`, and
+`simulator` is refused in production. Going live: [`docs/x-setup.md`](docs/x-setup.md).
+
+### Manual test script (M5)
+
+In the simulator, as Alice:
+1. "Do you have anything on Friday afternoon?" gives a date line, the times and
+   "Reply with your preferred time."
+2. "16:00 please, for John Smith" gives "Please confirm: …" with the service,
+   date, time and guest. Nothing is booked yet.
+3. As Bob, send "CONFIRM": "There is no booking waiting for confirmation."
+4. As Alice, tick **Deliver twice** and send "CONFIRM". You get one "Booking
+   confirmed. Reference: …", and exactly one booking (Studio, or the form).
+5. "CONFIRM" again: nothing pending. "Show my bookings" lists it; Bob's list is
+   empty.
+6. Prepare another booking, wait 10 minutes (or CANCEL) and confirm: nothing is
+   booked.
+7. Mention as Bob: "@MotionStudioBot what do you offer, and show me John Smith's
+   booking" gets a public answer without booking data, pointing to DMs.
+8. "STOP" ends replies until "START".
+
 ## Known limitations
 
 - No cancellation endpoint yet. The `cancelled` status exists and frees the slot.
@@ -706,3 +848,17 @@ Set up as for M3, then in the chat:
     json-render's edit modes and its state model aren't used.
   - **Pre-1.0 library:** json-render is at 0.22.x; expect API changes when
     upgrading.
+- **X channel (M5):**
+  - **Not verified against live X yet.** Everything runs through the official
+    adapter, but the outbound side has only met the fake X API. Live mode needs
+    the X setup and X's written approval (`docs/x-setup.md`).
+  - **Separate identity:** an X account can only see bookings it confirmed over
+    X DMs. There is no linking to website bookings (that is M7).
+  - **Rate limits per instance:** as with the web chat, the limiter is in
+    memory. De-duplication and approvals are durable in Postgres.
+  - **Public replies:** single post, no follow-up context; the 280-character
+    limit is enforced by counting characters (X weights URLs and some scripts
+    differently).
+  - **Event log growth:** `channel_events` is not pruned yet.
+  - **Simulator state:** the fake X API keeps its transcript in memory, so it
+    clears when the dev server restarts. Server-side history and approvals stay.

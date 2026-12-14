@@ -51,7 +51,29 @@ export type CreateBookingOutput =
        */
       access: string;
     }
+  | {
+      /** Text-confirmation channels: prepared, waiting for the guest's CONFIRM. Nothing is booked yet. */
+      status: "awaiting_confirmation";
+      review: BookingReview;
+      guestName: string;
+      message: string;
+    }
   | { status: "slot_unavailable" | "slot_not_found" | "invalid_input" | "limit_reached"; message: string };
+
+/** A booking the model asked for, with server-validated details, for a channel to confirm. */
+export type PreparedBooking = { slotId: string; guestName: string; review: BookingReview };
+
+/**
+ * How createBooking gets confirmed:
+ * - `tool-approval` (web, default): AI SDK tool approval; the guest approves in
+ *   a card and the tool then books.
+ * - `text`: the tool only validates and hands the booking to `prepare`; the
+ *   channel stores it and asks the guest to reply CONFIRM. Booking happens
+ *   later, in trusted channel code, never in a model step.
+ */
+export type BookingConfirmation =
+  | { mode: "tool-approval" }
+  | { mode: "text"; prepare: (booking: PreparedBooking) => Promise<void> };
 
 type Deps = {
   capability: BookingCapability;
@@ -62,9 +84,19 @@ type Deps = {
   horizonDays: number;
   /** Sealed booking credentials from earlier turns of this conversation. */
   sessionAccess: readonly string[];
+  /** Defaults to `tool-approval`. */
+  confirmation?: BookingConfirmation;
 };
 
-export function createBookingTools({ capability, secret, now, timeZone, horizonDays, sessionAccess }: Deps) {
+export function createBookingTools({
+  capability,
+  secret,
+  now,
+  timeZone,
+  horizonDays,
+  sessionAccess,
+  confirmation = { mode: "tool-approval" },
+}: Deps) {
   let toolCalls = 0;
   const overLimit = () => ++toolCalls > MAX_TOOL_CALLS_PER_REQUEST;
   const limitReached = {
@@ -189,7 +221,9 @@ export function createBookingTools({ capability, secret, now, timeZone, horizonD
 
     createBooking: tool({
       description:
-        "Book a slot for the guest. The guest must then approve the booking in the app before it is made. Requires a slotId from findAvailableSlots and the guest's name.",
+        confirmation.mode === "text"
+          ? "Prepare a booking of a slot for the guest. Nothing is booked yet: the system then asks the guest to reply CONFIRM or CANCEL. Requires a slotId from findAvailableSlots and the guest's name."
+          : "Book a slot for the guest. The guest must then approve the booking in the app before it is made. Requires a slotId from findAvailableSlots and the guest's name.",
       inputSchema: z.object({
         slotId: idSchema.describe("slotId from findAvailableSlots"),
         guestName: guestNameSchema.describe("The guest's name as they gave it"),
@@ -197,6 +231,7 @@ export function createBookingTools({ capability, secret, now, timeZone, horizonD
       }),
       execute: async ({ slotId, guestName }, { toolCallId }): Promise<CreateBookingOutput> => {
         if (overLimit()) return limitReached;
+        if (confirmation.mode === "text") return prepareForConfirmation(slotId, guestName, confirmation.prepare);
         // Derived from the signed tool call id: never from model output.
         const idempotencyKey = bookingIdempotencyKey(secret, toolCallId);
         try {
@@ -289,6 +324,56 @@ export function createBookingTools({ capability, secret, now, timeZone, horizonD
     }),
   };
 
+  /** Server-validated details of a slot, as the guest will review them. */
+  function reviewOf(slot: Awaited<ReturnType<BookingCapability["getSlot"]>>): BookingReview {
+    const date = wallDate(slot.startsAtLocal);
+    return {
+      serviceName: slot.serviceName,
+      providerName: slot.providerName,
+      date,
+      dateLabel: longDate(date),
+      startTime: wallTime(slot.startsAtLocal),
+      endTime: wallTime(slot.endsAtLocal),
+      timeZone: slot.providerTimezone,
+    };
+  }
+
+  /**
+   * Text-confirmation channels: validate the request against the real slot and
+   * hand it to the channel. The model's own `review` is ignored; the details
+   * come from the database.
+   */
+  async function prepareForConfirmation(
+    slotId: string,
+    guestName: string,
+    prepare: (booking: PreparedBooking) => Promise<void>,
+  ): Promise<CreateBookingOutput> {
+    let slot: Awaited<ReturnType<BookingCapability["getSlot"]>>;
+    try {
+      slot = await capability.getSlot(slotId);
+    } catch (error) {
+      if (error instanceof BookingError && (error.code === "SLOT_NOT_FOUND" || error.code === "INVALID_INPUT")) {
+        return { status: "slot_not_found", message: "That slot does not exist. Nothing was booked." };
+      }
+      throw error;
+    }
+    if (!slot.available) {
+      return { status: "slot_unavailable", message: "That time is no longer available. Nothing was booked." };
+    }
+    const parsedName = guestNameSchema.safeParse(guestName);
+    if (!parsedName.success) {
+      return { status: "invalid_input", message: parsedName.error.issues.map((i) => i.message).join("; ") };
+    }
+    const review = reviewOf(slot);
+    await prepare({ slotId, guestName: parsedName.data, review });
+    return {
+      status: "awaiting_confirmation",
+      review,
+      guestName: parsedName.data,
+      message: "Prepared, not booked. The system now asks the guest to reply CONFIRM or CANCEL.",
+    };
+  }
+
   /**
    * Binds the approval to server-validated booking details: whatever the model
    * put in `review` is replaced with the slot's real service, provider, date and
@@ -298,20 +383,7 @@ export function createBookingTools({ capability, secret, now, timeZone, horizonD
   const refineToolInput: ToolInputRefinement<typeof tools> = {
     createBooking: async (input) => {
       const slot = await capability.getSlot(input.slotId);
-      const date = wallDate(slot.startsAtLocal);
-      return {
-        slotId: input.slotId,
-        guestName: input.guestName,
-        review: {
-          serviceName: slot.serviceName,
-          providerName: slot.providerName,
-          date,
-          dateLabel: longDate(date),
-          startTime: wallTime(slot.startsAtLocal),
-          endTime: wallTime(slot.endsAtLocal),
-          timeZone: slot.providerTimezone,
-        },
-      };
+      return { slotId: input.slotId, guestName: input.guestName, review: reviewOf(slot) };
     },
   };
 
