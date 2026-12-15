@@ -141,6 +141,39 @@ describe("Channel instructions", () => {
   });
 });
 
+describe("MCP endpoint and llms.txt", () => {
+  const saved = process.env.MCP_SERVER;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.MCP_SERVER;
+    else process.env.MCP_SERVER = saved;
+  });
+
+  it("is on by default and can be switched off", async () => {
+    const { isMcpEnabled } = await import("@/assistants/runtime");
+    expect(isMcpEnabled({})).toBe(true);
+    expect(isMcpEnabled({ MCP_SERVER: "off" })).toBe(false);
+    process.env.MCP_SERVER = "off";
+    const route = await import("@/app/api/mcp/route");
+    expect((await route.POST(new Request("https://example.test/api/mcp", { method: "POST", body: "{}" }))).status).toBe(404);
+  });
+
+  it("uses PUBLIC_SITE_URL for links when set, else the request origin", async () => {
+    const { siteOrigin } = await import("@/assistants/runtime");
+    const request = new Request("https://preview.example.test/api/mcp");
+    expect(siteOrigin(request, { PUBLIC_SITE_URL: "https://studio.example.com/" })).toBe("https://studio.example.com");
+    expect(siteOrigin(request, {})).toBe("https://preview.example.test");
+  });
+
+  it("describes the studio and the MCP endpoint in llms.txt", async () => {
+    delete process.env.MCP_SERVER;
+    const { GET } = await import("@/app/llms.txt/route");
+    const text = await GET(new Request("https://studio.example.com/llms.txt")).text();
+    expect(text).toContain("# Motion Studio");
+    expect(text).toContain("https://studio.example.com/api/mcp");
+    expect(text).toContain("request_booking does not book");
+  });
+});
+
 describe("X webhook route", () => {
   const saved = process.env.X_CHANNEL_MODE;
   afterEach(() => {

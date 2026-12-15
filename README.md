@@ -21,6 +21,11 @@ Milestones so far:
   SDK + the official X adapter). Guests book in DMs and confirm by replying
   CONFIRM, which the server checks. Public mentions get read-only answers. Off by
   default; a local simulator exercises the whole path without X credentials.
+- **M5b — AI-native (MCP):** the studio as an MCP server at `/api/mcp`, so any
+  MCP-capable assistant (Claude, ChatGPT, Cursor, …) can check services and
+  availability and *prepare* a booking. Only the guest's own confirmation on
+  the website (`/booking-request`) books. No model runs on our side and no X
+  account is involved. Plus `/llms.txt`. Guide: [`docs/ai-assistants.md`](docs/ai-assistants.md).
 
 There is no customer authentication yet; X users are identified only by their
 verified X account.
@@ -32,6 +37,7 @@ lucide-react · Supabase PostgreSQL · [postgres.js](https://github.com/porsager
 Vercel AI SDK 7 (`ai`, `@ai-sdk/react`) via Vercel AI Gateway ·
 json-render 0.22 (`@json-render/core`, `@json-render/react`) ·
 Chat SDK 4.44 (`chat`, `@chat-adapter/x`, `@chat-adapter/state-pg`) ·
+MCP (`mcp-handler` 2, `@modelcontextprotocol/server` 2) ·
 Vitest + React Testing Library · Playwright
 
 ## Architecture
@@ -68,6 +74,10 @@ src/
 │   ├── actions.ts           #   trusted handlers for the action allowlist
 │   ├── registry.tsx         #   React implementations of the catalog
 │   └── renderer.tsx         #   validated rendering with error containment
+├── assistants/              # AI assistants over MCP (M5b)
+│   ├── mcp-server.ts        #   tools + instructions (reuses the chat's booking tools)
+│   ├── booking-requests.ts  #   prepare → guest confirms on the website, once
+│   └── runtime.ts           #   wiring, rate limits, link origin, MCP_SERVER switch
 ├── channels/                # Chat channels (M5)
 │   ├── principal.ts         #   ChannelPrincipal: verified external user
 │   ├── booking-approvals.ts #   server-enforced CONFIRM/CANCEL state machine
@@ -198,6 +208,10 @@ The client already uses `prepare: false`, which the pooler requires.
 
 The X channel (M5) adds `X_CHANNEL_MODE`, `X_PUBLIC_REPLIES` and, for live mode,
 the X credentials; see [`docs/x-setup.md`](docs/x-setup.md) and `.env.example`.
+
+The MCP endpoint (M5b) needs no secrets. `MCP_SERVER=off` disables it, and
+`PUBLIC_SITE_URL` (recommended in production) fixes the origin used in
+confirmation links; otherwise the request's public origin is used.
 
 The app doesn't need Supabase API keys (anon/service role), because it talks to
 Postgres directly. Without the two chat variables the chat panel answers
@@ -474,7 +488,19 @@ the approvals and the real booking engine on PostgreSQL. A scripted model
   - **Robustness:** model failure, formatting and length, STOP/START.
 - `tests/unit/x-channel.test.ts`: formatter, configuration (off by default, no
   simulator in production, live credentials), history bounds, channel
-  instructions, and the webhook being 404 while off.
+  instructions, and the webhook being 404 while off. Also the MCP switch, the
+  link origin and `/llms.txt`.
+
+The MCP server (M5b) is tested with the official MCP client against the real
+handler and PostgreSQL:
+- `tests/integration/mcp-assistant.test.ts`: tool list and annotations,
+  services and availability, invalid input, request preparation (token only in
+  the link fragment, stored hashed, nothing booked), confirmation exactly once
+  under concurrency, expiry, cancellation, the slot taken before confirming,
+  two requests for one slot, rate limiting, and no guest name or token in what
+  the assistant can check.
+- `tests/integration/booking-requests-route.test.ts`: the confirmation API.
+- `tests/components/booking-request-review.test.tsx`: the confirmation page.
 
 ## Landing page and booking widget (M2)
 
@@ -862,3 +888,18 @@ In the simulator, as Alice:
   - **Event log growth:** `channel_events` is not pruned yet.
   - **Simulator state:** the fake X API keeps its transcript in memory, so it
     clears when the dev server restarts. Server-side history and approvals stay.
+- **AI assistants / MCP (M5b):**
+  - **The assistant sees the link.** The confirmation link passes through the
+    assistant, so an assistant with its own browser could open it and press
+    Confirm. The tool and server instructions forbid it, opening the link never
+    books (only the button's POST does), and the page shows exactly what will
+    be booked. It is still a weaker guarantee than the web chat's signed card.
+  - **No sign-in:** the endpoint is public and anonymous, like the booking
+    form. Booking requests don't hold the slot. Limits are per address and in
+    memory (60 calls/min, 10 requests per 10 min).
+  - **No booking management:** an assistant can check only requests it made
+    (by request id). No cancelling or rescheduling.
+  - **Not yet tried with hosted assistants.** It was verified with the official
+    MCP client locally; connecting Claude or ChatGPT needs a public HTTPS URL
+    (`docs/ai-assistants.md`).
+  - **Request log growth:** `booking_requests` is not pruned yet.
