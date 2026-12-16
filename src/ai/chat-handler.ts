@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { BookingCapability } from "@/domain/booking";
 import { bookingDataSchemas } from "@/genui/data-parts";
 import { streamBookingAgent, type BookingUIMessage } from "./booking-agent";
-import { readChatConfig, SEARCH_HORIZON_DAYS, STUDIO_TIMEZONE, type ChatConfigResult } from "./config";
+import { readChatConfig, SEARCH_HORIZON_DAYS, STUDIO_TIMEZONE, type ChatConfig, type ChatConfigResult } from "./config";
+import { createLanguageModel } from "./model";
 import { clientKey, createRateLimiter, type RateLimiter } from "./rate-limit";
 
 /** Request bounds. History beyond the window is dropped, oversized input rejected. */
@@ -20,8 +21,8 @@ const bodySchema = z.object({
 export type ChatHandlerDeps = {
   readConfig?: () => ChatConfigResult;
   getCapability: () => BookingCapability;
-  /** Resolves the configured model id; tests inject a mock model. */
-  createModel?: (modelId: string) => LanguageModel;
+  /** Resolves the configured model; tests inject a mock model. */
+  createModel?: (config: Pick<ChatConfig, "provider" | "model">) => LanguageModel;
   rateLimiter?: RateLimiter;
   now?: () => Date;
 };
@@ -30,8 +31,7 @@ export type ChatHandlerDeps = {
 export function createChatHandler(deps: ChatHandlerDeps) {
   const readConfig = deps.readConfig ?? (() => readChatConfig());
   const rateLimiter = deps.rateLimiter ?? createRateLimiter({ limit: 20, windowMs: 60_000 });
-  // A plain model id string is resolved through Vercel AI Gateway by the AI SDK.
-  const createModel = deps.createModel ?? ((id: string): LanguageModel => id);
+  const createModel = deps.createModel ?? createLanguageModel;
 
   return async function POST(request: Request): Promise<Response> {
     const config = readConfig();
@@ -51,7 +51,7 @@ export function createChatHandler(deps: ChatHandlerDeps) {
 
     const stream = await streamBookingAgent(
       {
-        model: createModel(config.config.model),
+        model: createModel(config.config),
         capability: deps.getCapability(),
         signingSecret: config.config.signingSecret,
         timeZone: STUDIO_TIMEZONE,

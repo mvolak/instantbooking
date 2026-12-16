@@ -105,7 +105,7 @@ example `ngrok http 3000`) and register `https://<id>.ngrok-free.app/api/webhook
 | `X_USER_ACCESS_TOKEN` | live, alternative | static token; stops working after ~2 hours |
 | `X_USER_ID`, `X_USERNAME` | live | bot identity, from the script; required |
 | `X_ENCRYPTION_KEY` | recommended | encrypts the stored refresh token |
-| `AI_GATEWAY_API_KEY`, `CHAT_SIGNING_SECRET` | always | same as the web chat (M3) |
+| `ANTHROPIC_API_KEY` or `AI_GATEWAY_API_KEY`, `CHAT_SIGNING_SECRET` | always | same as the web chat (M3) |
 
 `live` refuses to start without the credentials; `simulator` refuses to run
 when `NODE_ENV` or `VERCEL_ENV` is `production`. Use the same

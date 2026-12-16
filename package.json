@@ -23,6 +23,7 @@
     "check": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.121",
     "@ai-sdk/react": "^4.0.170",
     "@chat-adapter/state-pg": "^4.44.0",
     "@chat-adapter/x": "^4.44.0",

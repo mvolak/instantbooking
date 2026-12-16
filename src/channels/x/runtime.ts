@@ -3,6 +3,7 @@ import { createPostgresState } from "@chat-adapter/state-pg";
 import type { LanguageModel } from "ai";
 import { runChannelAgentTurn } from "@/ai/channel-agent";
 import { readChatConfig, SEARCH_HORIZON_DAYS, STUDIO_TIMEZONE } from "@/ai/config";
+import { createLanguageModel } from "@/ai/model";
 import { getBookingCapability } from "@/infrastructure/booking-capability";
 import { createChannelRepository } from "@/infrastructure/db/channel-repository";
 import { getSql } from "@/infrastructure/db/client";
@@ -35,7 +36,7 @@ export function getXChannel(): XRuntime | null {
   const capability = getBookingCapability();
   const repository = createChannelRepository(getSql());
   const signingSecret = chat.config.signingSecret;
-  const model: LanguageModel = chat.config.model;
+  const model: LanguageModel = createLanguageModel(chat.config);
 
   const conversation = createXConversation({
     repository,

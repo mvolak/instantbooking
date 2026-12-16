@@ -8,7 +8,7 @@ import { say, scriptedModel, userMessage, type Turn } from "../helpers/agent";
 const NOW = new Date("2030-01-08T10:00:00Z");
 const config = {
   ok: true as const,
-  config: { model: "test/model", signingSecret: "route-test-secret-0123456789abcdef" },
+  config: { provider: "gateway" as const, model: "test/model", signingSecret: "route-test-secret-0123456789abcdef" },
 };
 
 let sql: Sql;
@@ -23,8 +23,8 @@ function handler(turns: Turn[] = [say("Hello! How can I help?")], overrides: Par
   const POST = createChatHandler({
     readConfig: () => config,
     getCapability: () => capabilityAt(sql, NOW),
-    createModel: (id) => {
-      modelIds.push(id);
+    createModel: ({ model }) => {
+      modelIds.push(model);
       return scripted.model;
     },
     rateLimiter: createRateLimiter({ limit: 100, windowMs: 60_000 }),
@@ -60,7 +60,7 @@ describe("POST /api/chat", () => {
 
   it("is unavailable (503) without AI configuration, without touching the model", async () => {
     const { POST, calls } = handler(undefined, {
-      readConfig: () => ({ ok: false, missing: ["AI_GATEWAY_API_KEY"] }),
+      readConfig: () => ({ ok: false, missing: ["ANTHROPIC_API_KEY or AI_GATEWAY_API_KEY"] }),
     });
     const res = await POST(chat());
     expect(res.status).toBe(503);

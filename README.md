@@ -34,7 +34,7 @@ verified X account.
 
 Node.js 24 · TypeScript (strict) · Next.js 16 App Router · React 19 · Tailwind CSS 4 ·
 lucide-react · Supabase PostgreSQL · [postgres.js](https://github.com/porsager/postgres) · Zod 4 ·
-Vercel AI SDK 7 (`ai`, `@ai-sdk/react`) via Vercel AI Gateway ·
+Vercel AI SDK 7 (`ai`, `@ai-sdk/react`) via Vercel AI Gateway, or the Anthropic API directly (`@ai-sdk/anthropic`) ·
 json-render 0.22 (`@json-render/core`, `@json-render/react`) ·
 Chat SDK 4.44 (`chat`, `@chat-adapter/x`, `@chat-adapter/state-pg`) ·
 MCP (`mcp-handler` 2, `@modelcontextprotocol/server` 2) ·
@@ -202,9 +202,10 @@ The client already uses `prepare: false`, which the pooler requires.
 | `DATABASE_POOL_MAX` | no | Max pool connections (default `10`). |
 | `TEST_DATABASE_URL` | no | Database for `npm test` (defaults to `DATABASE_URL`, then local Supabase). Tests create and delete their own rows, but **never point it at production**. |
 
-| `AI_GATEWAY_API_KEY` | for chat | Vercel AI Gateway key. On Vercel the deployment's OIDC token works instead. |
+| `ANTHROPIC_API_KEY` | for chat (or the gateway) | Anthropic API key. When set, the chat calls Anthropic directly instead of the gateway. |
+| `AI_GATEWAY_API_KEY` | for chat (or Anthropic) | Vercel AI Gateway key. On Vercel the deployment's OIDC token works instead. Ignored when `ANTHROPIC_API_KEY` is set. |
 | `CHAT_SIGNING_SECRET` | for chat | ≥ 32 random chars (`openssl rand -base64 32`). Signs booking approvals, derives idempotency keys and seals booking credentials. Same value on every instance; rotating it invalidates pending approvals. |
-| `BOOKING_AI_MODEL` | no | Gateway model id (default `anthropic/claude-haiku-5.5`, an economical tool-capable model). |
+| `BOOKING_AI_MODEL` | no | Model id (default `anthropic/claude-haiku-5.5` on the gateway, `claude-haiku-5-5` on Anthropic; an economical tool-capable model). With `ANTHROPIC_API_KEY`, the gateway form `anthropic/…` is translated. |
 
 The X channel (M5) adds `X_CHANNEL_MODE`, `X_PUBLIC_REPLIES` and, for live mode,
 the X credentials; see [`docs/x-setup.md`](docs/x-setup.md) and `.env.example`.

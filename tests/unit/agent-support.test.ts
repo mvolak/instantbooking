@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bookingInstructions } from "@/ai/booking-instructions";
 import { addDays, daysBetween, localDate, localTime, longDate } from "@/ai/calendar";
-import { DEFAULT_BOOKING_MODEL, readChatConfig } from "@/ai/config";
+import { DEFAULT_ANTHROPIC_MODEL, DEFAULT_BOOKING_MODEL, readChatConfig, toAnthropicModelId } from "@/ai/config";
 import { bookingIdempotencyKey, openBookingAccess, sealBookingAccess, toolApprovalSecret } from "@/ai/secrets";
 import { idempotencyKeySchema } from "@/schemas/booking";
 
@@ -64,19 +64,54 @@ describe("chat secrets", () => {
 });
 
 describe("chat configuration", () => {
-  it("is disabled until the gateway key and signing secret are set", () => {
-    expect(readChatConfig({})).toEqual({ ok: false, missing: ["AI_GATEWAY_API_KEY", "CHAT_SIGNING_SECRET"] });
+  it("is disabled until a model key and the signing secret are set", () => {
+    expect(readChatConfig({})).toEqual({
+      ok: false,
+      missing: ["ANTHROPIC_API_KEY or AI_GATEWAY_API_KEY", "CHAT_SIGNING_SECRET"],
+    });
     expect(readChatConfig({ AI_GATEWAY_API_KEY: "k", CHAT_SIGNING_SECRET: "too-short" })).toEqual({
       ok: false,
       missing: ["CHAT_SIGNING_SECRET"],
     });
   });
 
-  it("defaults to an economical model and allows overriding it", () => {
+  it("uses the gateway with an economical default model, which can be overridden", () => {
     const env = { AI_GATEWAY_API_KEY: "k", CHAT_SIGNING_SECRET: SECRET };
-    expect(readChatConfig(env)).toEqual({ ok: true, config: { model: DEFAULT_BOOKING_MODEL, signingSecret: SECRET } });
-    expect(readChatConfig({ ...env, BOOKING_AI_MODEL: "openai/gpt-4.1-mini" })).toMatchObject({
-      config: { model: "openai/gpt-4.1-mini" },
+    expect(readChatConfig(env)).toEqual({
+      ok: true,
+      config: { provider: "gateway", model: DEFAULT_BOOKING_MODEL, signingSecret: SECRET },
     });
+    expect(readChatConfig({ ...env, BOOKING_AI_MODEL: "openai/gpt-4.1-mini" })).toMatchObject({
+      config: { provider: "gateway", model: "openai/gpt-4.1-mini" },
+    });
+    expect(readChatConfig({ VERCEL_OIDC_TOKEN: "t", CHAT_SIGNING_SECRET: SECRET })).toMatchObject({
+      config: { provider: "gateway" },
+    });
+  });
+
+  it("calls Anthropic directly when ANTHROPIC_API_KEY is set, even alongside a gateway key", () => {
+    const env = { ANTHROPIC_API_KEY: "a", AI_GATEWAY_API_KEY: "k", CHAT_SIGNING_SECRET: SECRET };
+    expect(readChatConfig(env)).toEqual({
+      ok: true,
+      config: { provider: "anthropic", model: DEFAULT_ANTHROPIC_MODEL, signingSecret: SECRET },
+    });
+    // The gateway form of an Anthropic model is accepted and translated.
+    expect(readChatConfig({ ...env, BOOKING_AI_MODEL: "anthropic/claude-sonnet-5.5" })).toMatchObject({
+      config: { model: "claude-sonnet-5-5" },
+    });
+    expect(readChatConfig({ ...env, BOOKING_AI_MODEL: "claude-opus-5-5" })).toMatchObject({
+      config: { model: "claude-opus-5-5" },
+    });
+    // Another provider's model can't be called with an Anthropic key.
+    expect(readChatConfig({ ...env, BOOKING_AI_MODEL: "openai/gpt-4.1-mini" })).toEqual({
+      ok: false,
+      missing: ["BOOKING_AI_MODEL (an Anthropic model id when ANTHROPIC_API_KEY is set)"],
+    });
+  });
+
+  it("maps gateway ids to Anthropic ids", () => {
+    expect(toAnthropicModelId("anthropic/claude-haiku-5.5")).toBe(DEFAULT_ANTHROPIC_MODEL);
+    expect(toAnthropicModelId("claude-haiku-5-5")).toBe("claude-haiku-5-5");
+    expect(toAnthropicModelId("google/gemini")).toBeNull();
   });
 });
