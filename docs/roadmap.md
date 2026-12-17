@@ -80,7 +80,7 @@ The AI core depends only on a **backend port**:
 | # | Task | Where |
 |---|---|---|
 | 6.1 ✅ | **Make the core portable** (done, branch `m6-ai-component`): a backend port, instance config (name, language, time zone, persona, contact, links), and the handoff commit mode. The current instantbooking behaviour keeps passing all tests. | instantbooking, branch `m6-ai-component` |
-| 6.2 | **Redpoint adapter:** copy the core into `ai/`, implement the port on the `@booking/*` domain functions (`listPublicServices`, `listPublicTherapists`, `findAvailability`, …) with a public actor. Read-only. | redpoint-clinic, branch `feature/ai-booking` |
+| 6.2 ✅ | **Redpoint adapter** (done, redpoint-clinic `feature/ai-booking`): core copied into `ai/` (from `377b1da`, diff table in `ai/README.md`), port implemented on the public `@booking/*` domain functions with no actor, Czech date labels, slug ids, wizard link `/rezervace?service=&therapist=&start=`. Read-only; smoke-tested on the local seeded DB. | redpoint-clinic, branch `feature/ai-booking` |
 | 6.3 | **Embed:** an "AI assistant" entry on `/rezervace` (chat panel), `/api/rezervace/ai/chat`, the wizard accepting a preselected time (`?service=&therapist=&start=`), Czech persona and texts, and the booking-path security headers extended to the new routes. | redpoint-clinic, same branch |
 | 6.4 | **MCP for Redpoint** (optional in v1): `/api/mcp` and `llms.txt` with the same read tools and a handoff link. | redpoint-clinic, same branch |
 | 6.5 | **Staging deployment:** Redpoint preview on Vercel with a hosted EU Postgres, the Anthropic key, and per-IP rate limits shared across instances (in the database). | Vercel |
