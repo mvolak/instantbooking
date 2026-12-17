@@ -8,6 +8,9 @@ import type { ApiError } from "@/lib/booking-client";
 
 export type Loadable<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; error: ApiError };
 
+/** A slot to preselect once it loads (e.g. handed over by the chat assistant). */
+export type Preselection = { serviceId: string; date: string; slotId: string };
+
 /** An idempotency key bound to one (slot, guest name) booking attempt. */
 export type BookingAttempt = { key: string; slotId: string; guestName: string };
 
@@ -30,6 +33,8 @@ export type BookingFlowState = {
   servicesRequest: number;
   /** Incremented to reload dates and slots for the current selection. */
   availabilityRequest: number;
+  /** Pending preselection, applied step by step as services, dates and times load. */
+  preselect: Preselection | null;
 };
 
 export type BookingFlowAction =
@@ -50,6 +55,7 @@ export type BookingFlowAction =
   | { type: "submit/succeeded"; booking: Booking }
   | { type: "submit/slotGone"; message: string }
   | { type: "submit/failed"; error: ApiError }
+  | { type: "preselect/requested"; preselect: Preselection }
   | { type: "reset" };
 
 export const initialBookingFlowState: BookingFlowState = {
@@ -67,14 +73,40 @@ export const initialBookingFlowState: BookingFlowState = {
   confirmed: null,
   servicesRequest: 0,
   availabilityRequest: 0,
+  preselect: null,
 };
+
+/** Reads `service`, `date` and `slot` from a query string; null unless all three are present. */
+export function preselectionFromSearch(search: string): Preselection | null {
+  const params = new URLSearchParams(search);
+  const serviceId = params.get("service");
+  const date = params.get("date");
+  const slotId = params.get("slot");
+  if (!serviceId || !slotId || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  return { serviceId, date, slotId };
+}
+
+const PRESELECT_GONE = "That time is no longer available. Please choose another.";
 
 export function bookingFlowReducer(state: BookingFlowState, action: BookingFlowAction): BookingFlowState {
   switch (action.type) {
+    case "preselect/requested": {
+      const next = { ...state, preselect: action.preselect };
+      if (state.services.status !== "ready") return next; // applied when services load
+      if (!state.services.data.some((s) => s.id === action.preselect.serviceId)) {
+        return { ...state, preselect: null, notice: PRESELECT_GONE };
+      }
+      return selectService(next, action.preselect.serviceId);
+    }
+
     case "services/loaded": {
+      const wanted = state.preselect?.serviceId;
+      const preselectOk = !!wanted && action.services.some((s) => s.id === wanted);
       const keep = action.services.some((s) => s.id === state.serviceId);
-      const serviceId = keep ? state.serviceId : (action.services[0]?.id ?? null);
-      return selectService({ ...state, services: { status: "ready", data: action.services } }, serviceId);
+      const serviceId = preselectOk ? wanted : keep ? state.serviceId : (action.services[0]?.id ?? null);
+      const selected = selectService({ ...state, services: { status: "ready", data: action.services } }, serviceId);
+      // A preselected service that is no longer offered: say so (selectService clears notices).
+      return state.preselect && !preselectOk ? { ...selected, preselect: null, notice: PRESELECT_GONE } : selected;
     }
     case "services/failed":
       return { ...state, services: { status: "error", error: action.error } };
@@ -82,13 +114,17 @@ export function bookingFlowReducer(state: BookingFlowState, action: BookingFlowA
       return { ...state, services: { status: "loading" }, servicesRequest: state.servicesRequest + 1 };
 
     case "service/selected":
-      return action.serviceId === state.serviceId ? state : selectService(state, action.serviceId);
+      if (action.serviceId === state.serviceId) return state;
+      return selectService({ ...state, preselect: null }, action.serviceId);
 
     case "dates/loaded": {
       if (action.serviceId !== state.serviceId) return state; // stale response
       // Keep the current date if it is still bookable, otherwise jump to the next day with availability.
+      const pre = state.preselect?.serviceId === action.serviceId ? state.preselect : null;
+      const preDate = pre ? action.dates.find((d) => d.date === pre.date && d.availableSlots > 0) : undefined;
+      if (pre && !preDate) state = { ...state, preselect: null, notice: PRESELECT_GONE };
       const current = action.dates.find((d) => d.date === state.date && d.availableSlots > 0);
-      const date = current?.date ?? action.dates.find((d) => d.availableSlots > 0)?.date ?? null;
+      const date = preDate?.date ?? current?.date ?? action.dates.find((d) => d.availableSlots > 0)?.date ?? null;
       return {
         ...state,
         dates: { status: "ready", data: action.dates },
@@ -103,10 +139,21 @@ export function bookingFlowReducer(state: BookingFlowState, action: BookingFlowA
 
     case "date/selected":
       if (action.date === state.date) return state;
-      return { ...state, date: action.date, slots: { status: "loading" }, slotId: null, notice: null };
+      return { ...state, date: action.date, slots: { status: "loading" }, slotId: null, notice: null, preselect: null };
 
     case "slots/loaded": {
       if (action.date !== state.date) return state; // stale response for a previously selected date
+      const pre = state.preselect?.date === action.date ? state.preselect : null;
+      if (pre) {
+        const found = action.slots.some((s) => s.id === pre.slotId);
+        return {
+          ...state,
+          slots: { status: "ready", data: action.slots },
+          slotId: found ? pre.slotId : null,
+          preselect: null,
+          notice: found ? null : PRESELECT_GONE,
+        };
+      }
       const slotStillFree = action.slots.some((s) => s.id === state.slotId);
       return { ...state, slots: { status: "ready", data: action.slots }, slotId: slotStillFree ? state.slotId : null };
     }

@@ -56,7 +56,11 @@ src/
 │   ├── db/client.ts         # server-only Postgres pool (DATABASE_URL)
 │   ├── db/booking-repository.ts  # SQL implementation of the port
 │   └── booking-capability.ts     # production wiring (repo + system clock)
+├── instance/                # Per-site layer: name, language, time zone, booking mode,
+│   ├── config.ts            #   assistant rules (the AI core reads these, never hardcodes them)
+│   └── booking-form.ts      #   prefilled booking-form path for handoff mode
 ├── ai/                      # Conversational adapter (M3) → capability
+│   ├── backend.ts           #   BookingReadBackend: the port a site adapter implements
 │   ├── booking-tools.ts     #   AI SDK tools, approval policy, input refinement
 │   ├── booking-agent.ts     #   streamText turn → UI message stream
 │   ├── channel-agent.ts     #   generateText turn for message channels (X), same tools/rules
@@ -206,6 +210,7 @@ The client already uses `prepare: false`, which the pooler requires.
 | `AI_GATEWAY_API_KEY` | for chat (or Anthropic) | Vercel AI Gateway key. On Vercel the deployment's OIDC token works instead. Ignored when `ANTHROPIC_API_KEY` is set. |
 | `CHAT_SIGNING_SECRET` | for chat | ≥ 32 random chars (`openssl rand -base64 32`). Signs booking approvals, derives idempotency keys and seals booking credentials. Same value on every instance; rotating it invalidates pending approvals. |
 | `BOOKING_AI_MODEL` | no | Model id (default `anthropic/claude-haiku-5.5` on the gateway, `claude-haiku-5-5` on Anthropic; an economical tool-capable model). With `ANTHROPIC_API_KEY`, the gateway form `anthropic/…` is translated. |
+| `AI_BOOKING_MODE` | no | `in-chat` (default: the guest approves in a card and the chat books) or `handoff` (the chat only finds a slot and opens the booking form prefilled with it). Overrides `bookingMode` in `src/instance/config.ts`. |
 
 The X channel (M5) adds `X_CHANNEL_MODE`, `X_PUBLIC_REPLIES` and, for live mode,
 the X credentials; see [`docs/x-setup.md`](docs/x-setup.md) and `.env.example`.

@@ -3,6 +3,8 @@ import { createUIMessageStreamResponse, safeValidateUIMessages, type LanguageMod
 import { z } from "zod";
 import type { BookingCapability } from "@/domain/booking";
 import { bookingDataSchemas } from "@/genui/data-parts";
+import { bookingFormPath } from "@/instance/booking-form";
+import { readBookingMode, type BookingMode } from "@/instance/config";
 import { streamBookingAgent, type BookingUIMessage } from "./booking-agent";
 import { readChatConfig, SEARCH_HORIZON_DAYS, STUDIO_TIMEZONE, type ChatConfig, type ChatConfigResult } from "./config";
 import { createLanguageModel } from "./model";
@@ -25,6 +27,8 @@ export type ChatHandlerDeps = {
   createModel?: (config: Pick<ChatConfig, "provider" | "model">) => LanguageModel;
   rateLimiter?: RateLimiter;
   now?: () => Date;
+  /** Defaults to the instance's mode (`AI_BOOKING_MODE` overrides it). */
+  bookingMode?: BookingMode;
 };
 
 /** `POST /api/chat`: validates and bounds the request, then streams one agent turn. */
@@ -32,6 +36,7 @@ export function createChatHandler(deps: ChatHandlerDeps) {
   const readConfig = deps.readConfig ?? (() => readChatConfig());
   const rateLimiter = deps.rateLimiter ?? createRateLimiter({ limit: 20, windowMs: 60_000 });
   const createModel = deps.createModel ?? createLanguageModel;
+  const bookingMode = deps.bookingMode ?? readBookingMode();
 
   return async function POST(request: Request): Promise<Response> {
     const config = readConfig();
@@ -57,6 +62,8 @@ export function createChatHandler(deps: ChatHandlerDeps) {
         timeZone: STUDIO_TIMEZONE,
         horizonDays: SEARCH_HORIZON_DAYS,
         now: deps.now,
+        bookingMode,
+        bookingFormPath,
       },
       { messages: parsed.messages, abortSignal: request.signal },
     );

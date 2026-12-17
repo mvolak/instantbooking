@@ -1,4 +1,5 @@
 import type { SystemModelMessage } from "ai";
+import { instance as defaultInstance, type BookingMode, type InstanceConfig } from "@/instance/config";
 import { addDays, localDate, localTime, longDate } from "./calendar";
 
 /** Days listed explicitly in the prompt so the model never computes weekdays itself. */
@@ -24,6 +25,10 @@ type InstructionOptions = {
   channel?: InstructionChannel;
   /** The bot's X handle (without @), for x-public replies that point to DMs. */
   botHandle?: string;
+  /** How the web channel completes a booking. Defaults to `in-chat`. */
+  bookingMode?: BookingMode;
+  /** Business name, language and extra rules. Defaults to this deployment's instance. */
+  instance?: InstanceConfig;
 };
 
 /**
@@ -54,8 +59,9 @@ export function bookingInstructions(options: InstructionOptions): string {
   return `${stableInstructions(options)}\n\n${currentContext(options)}`;
 }
 
-const INTRO =
-  "You are the booking assistant for Motion Studio, a physiotherapy studio in Prague. You help guests find and book appointments. Reply in English, briefly and warmly, in plain text without Markdown formatting.";
+function intro({ name, description, replyLanguage }: InstanceConfig): string {
+  return `You are the booking assistant for ${name}, ${description}. You help guests find and book appointments. Reply in ${replyLanguage}, briefly and warmly, in plain text without Markdown formatting.`;
+}
 
 /** Rules shared by every channel: tools are the only source of facts. */
 const SHARED_RULES = [
@@ -77,6 +83,17 @@ const WEB_RULES = [
   "- If createBooking was not approved, nothing was booked: acknowledge it and do not call it again unless the guest asks to book again.",
   "- If the slot was taken by someone else, apologise, say nothing was booked, and offer to search again.",
   '- getBooking (one booking, by reference) and listMyBookings ("show my bookings") only cover bookings made earlier in this conversation. Bookings from other visits or made with the website form cannot be looked up here; say so plainly if asked. Never search by name.',
+  STAY_ON_TOPIC,
+  '- When a guest message comes with "Selected slot: <slotId>", they picked that exact slot in the UI; use that slotId.',
+];
+
+/** Web chat in handoff mode: the site's own booking form completes the booking. */
+const WEB_HANDOFF_RULES = [
+  "- You cannot book, change or cancel appointments yourself. When the guest has chosen a specific slot from a tool result, call openBookingForm with its slotId. The app then shows them a button to the booking form with that slot filled in; they enter their details and confirm there.",
+  "- Never ask for or accept names, email addresses, phone numbers, payment details or health information in the chat. If the guest offers them, say they will enter their details in the booking form.",
+  "- Never say an appointment is booked or reserved. After openBookingForm, say the slot is not held until they complete the form, and that their confirmation comes from the booking form.",
+  "- If openBookingForm reports the slot is unavailable, apologise and offer to search again.",
+  "- You cannot look up, change or cancel existing bookings. Point the guest to their booking confirmation or to the business directly.",
   STAY_ON_TOPIC,
   '- When a guest message comes with "Selected slot: <slotId>", they picked that exact slot in the UI; use that slotId.',
 ];
@@ -104,12 +121,26 @@ function xPublicRules(botHandle?: string): string[] {
   ];
 }
 
-function stableInstructions({ channel = "web", extra, botHandle }: InstructionOptions): string {
-  const channelRules = channel === "web" ? WEB_RULES : channel === "x-dm" ? X_DM_RULES : xPublicRules(botHandle);
-  return `${INTRO}
+function stableInstructions({
+  channel = "web",
+  extra,
+  botHandle,
+  bookingMode = "in-chat",
+  instance = defaultInstance,
+}: InstructionOptions): string {
+  const channelRules =
+    channel === "web"
+      ? bookingMode === "handoff"
+        ? WEB_HANDOFF_RULES
+        : WEB_RULES
+      : channel === "x-dm"
+        ? X_DM_RULES
+        : xPublicRules(botHandle);
+  const rules = [...SHARED_RULES, ...channelRules, ...(instance.extraRules ?? [])];
+  return `${intro(instance)}
 
 How to work:
-${[...SHARED_RULES, ...channelRules].join("\n")}${extra ? `\n\n${extra}` : ""}`;
+${rules.join("\n")}${extra ? `\n\n${extra}` : ""}`;
 }
 
 function currentContext({ now, timeZone }: InstructionOptions): string {

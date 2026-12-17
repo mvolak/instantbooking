@@ -143,7 +143,7 @@ function completeReview(review: Partial<Record<keyof Review, string | undefined>
   return { serviceName, providerName, dateLabel, startTime, endTime, timeZone };
 }
 
-function Details({ rows }: { rows: [string, string][] }) {
+export function Details({ rows }: { rows: [string, string][] }) {
   return (
     <dl className="mt-3 divide-y divide-sand-200 rounded-xl border border-sand-200 bg-white text-sm">
       {rows.map(([label, value]) => (
@@ -160,7 +160,7 @@ function Details({ rows }: { rows: [string, string][] }) {
   );
 }
 
-function Progress({ children }: { children: React.ReactNode }) {
+export function Progress({ children }: { children: React.ReactNode }) {
   return (
     <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
       <Spinner />

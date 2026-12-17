@@ -12,15 +12,33 @@ import {
   type ModelMessage,
   type UIMessage,
 } from "ai";
-import type { BookingCapability } from "@/domain/booking";
+import type { BookingCapability, SlotDetails } from "@/domain/booking";
 import type { BookingDataParts } from "@/genui/data-parts";
 import { GENERATIVE_UI_INSTRUCTIONS } from "@/genui/prompt";
 import { withGenerativeUI } from "@/genui/stream";
+import type { BookingMode } from "@/instance/config";
 import { bookingSystemMessages } from "./booking-instructions";
-import { createBookingTools, type BookingTools, type CreateBookingOutput } from "./booking-tools";
+import {
+  createBookingTools,
+  createHandoffTools,
+  type BookingTools,
+  type CreateBookingOutput,
+  type HandoffTools,
+} from "./booking-tools";
 import { toolApprovalSecret } from "./secrets";
 
-export type BookingUIMessage = UIMessage<never, BookingDataParts, InferUITools<BookingTools>>;
+/**
+ * Every tool the web agent can have. A conversation only ever contains the
+ * tools of its booking mode: `in-chat` (createBooking, getBooking,
+ * listMyBookings) or `handoff` (openBookingForm), plus the shared read tools.
+ */
+export type AgentTools = BookingTools & Pick<HandoffTools, "openBookingForm">;
+
+export type BookingUIMessage = UIMessage<never, BookingDataParts, InferUITools<AgentTools>>;
+
+/** Generative UI rule for handoff mode, where createBooking and the booking lookups do not exist. */
+const HANDOFF_UI_NOTE =
+  "- In this conversation booking happens in the site's booking form: there is no createBooking, getBooking or listMyBookings, and no BookingDetails or BookingList. When you call openBookingForm the app shows its own card with a button to the form; do not build UI for it.";
 
 /** Model steps per request (each step = one model call, possibly with tool calls). */
 export const MAX_AGENT_STEPS = 6;
@@ -32,6 +50,10 @@ export type BookingAgentDeps = {
   timeZone: string;
   horizonDays: number;
   now?: () => Date;
+  /** Defaults to `in-chat`. */
+  bookingMode?: BookingMode;
+  /** Handoff mode: same-site path of the booking form prefilled with a slot. */
+  bookingFormPath?: (slot: SlotDetails) => string;
 };
 
 /**
@@ -43,19 +65,18 @@ export async function streamBookingAgent(
   { messages, abortSignal }: { messages: BookingUIMessage[]; abortSignal?: AbortSignal },
 ) {
   const now = deps.now ?? (() => new Date());
-  const { tools, refineToolInput, toolApproval } = createBookingTools({
-    capability: deps.capability,
-    secret: deps.signingSecret,
-    now,
-    timeZone: deps.timeZone,
-    horizonDays: deps.horizonDays,
-    sessionAccess: collectSessionAccess(messages),
-  });
+  const bookingMode = deps.bookingMode ?? "in-chat";
+  const { tools, refineToolInput, toolApproval } = agentTools(deps, bookingMode, now, messages);
 
   const result = streamText({
     model: deps.model,
     // Tool definitions and the stable instructions are cached (see bookingSystemMessages).
-    instructions: bookingSystemMessages({ now: now(), timeZone: deps.timeZone, extra: GENERATIVE_UI_INSTRUCTIONS }),
+    instructions: bookingSystemMessages({
+      now: now(),
+      timeZone: deps.timeZone,
+      extra: bookingMode === "handoff" ? `${GENERATIVE_UI_INSTRUCTIONS}\n${HANDOFF_UI_NOTE}` : GENERATIVE_UI_INSTRUCTIONS,
+      bookingMode,
+    }),
     messages: withConversationCacheBreakpoint(
       await convertToModelMessages(messages, {
         tools,
@@ -81,7 +102,7 @@ export async function streamBookingAgent(
     },
   });
 
-  const uiStream = toUIMessageStream<BookingTools, BookingUIMessage>({
+  const uiStream = toUIMessageStream<AgentTools, BookingUIMessage>({
     stream: result.stream,
     tools,
     originalMessages: messages,
@@ -90,6 +111,35 @@ export async function streamBookingAgent(
   // Spec fences in the model's text become `data-spec` patch parts, which are
   // then validated against the catalog before anything reaches the browser.
   return withGenerativeUI(uiStream);
+}
+
+/**
+ * The tools for the booking mode. Handoff mode has no approval step: its only
+ * action opens the site's booking form, where the guest confirms. Both sets are typed as
+ * `AgentTools` for the UI message type; the model is only ever given the tools
+ * that actually exist in the mode.
+ */
+function agentTools(deps: BookingAgentDeps, bookingMode: BookingMode, now: () => Date, messages: BookingUIMessage[]) {
+  if (bookingMode === "handoff") {
+    if (!deps.bookingFormPath) throw new Error("Handoff mode needs bookingFormPath");
+    const { tools } = createHandoffTools({
+      backend: deps.capability,
+      now,
+      timeZone: deps.timeZone,
+      horizonDays: deps.horizonDays,
+      bookingFormPath: deps.bookingFormPath,
+    });
+    return { tools: tools as unknown as AgentTools, refineToolInput: undefined, toolApproval: undefined };
+  }
+  const inChat = createBookingTools({
+    capability: deps.capability,
+    secret: deps.signingSecret,
+    now,
+    timeZone: deps.timeZone,
+    horizonDays: deps.horizonDays,
+    sessionAccess: collectSessionAccess(messages),
+  });
+  return { ...inChat, tools: inChat.tools as AgentTools };
 }
 
 /**

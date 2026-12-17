@@ -12,6 +12,7 @@ import { collectBookingData } from "@/genui/booking-data";
 import { GeneratedUI } from "@/genui/renderer";
 import { checkSpec, specSegments } from "@/genui/validation";
 import { BookingApproval } from "./BookingApproval";
+import { BookingHandoff } from "./BookingHandoff";
 import { ToolActivity } from "./ToolActivity";
 
 // json-render devtools in development only. The condition is inlined at build
@@ -163,6 +164,8 @@ export function BookingChat({ transport }: Props) {
                         onRespond={(id, approved) => void addToolApprovalResponse({ id, approved })}
                       />
                     );
+                  case "tool-openBookingForm":
+                    return <BookingHandoff key={part.toolCallId} part={part} />;
                   case "tool-listServices":
                   case "tool-findAvailableDates":
                   case "tool-findAvailableSlots":

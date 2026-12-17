@@ -4,6 +4,7 @@ import { createBookingTools } from "@/ai/booking-tools";
 import { localDate, localTime, longDate } from "@/ai/calendar";
 import type { BookingCapability } from "@/domain/booking";
 import { guestNameSchema, idSchema, isoDateSchema } from "@/schemas/booking";
+import { instance } from "@/instance/config";
 import { BOOKING_REQUEST_TTL_MS, type BookingRequests } from "./booking-requests";
 
 /**
@@ -16,9 +17,9 @@ import { BOOKING_REQUEST_TTL_MS, type BookingRequests } from "./booking-requests
  * exposes the same booking tools the website chat uses, with the same rules.
  */
 
-export const MCP_SERVER_INFO = { name: "motion-studio-booking", version: "1.0.0" };
+export const MCP_SERVER_INFO = { name: `${instance.id}-booking`, version: "1.0.0" };
 
-export const MCP_INSTRUCTIONS = `Booking tools for Motion Studio, a physiotherapy studio in Prague (Europe/Prague time).
+export const MCP_INSTRUCTIONS = `Booking tools for ${instance.name}, ${instance.description} (${instance.timeZone} time).
 
 - Call list_services first: it also returns today's date in the studio's time zone. Pass exact YYYY-MM-DD dates.
 - Use only facts returned by the tools. Never invent times, prices or confirmations.
@@ -71,7 +72,7 @@ export function registerBookingTools(server: McpServer, deps: McpBookingDeps) {
     "list_services",
     {
       title: "List services",
-      description: "List the bookable services of Motion Studio, with today's date and time in the studio's time zone.",
+      description: `List the bookable services of ${instance.name}, with today's date and time in its time zone.`,
       inputSchema: z.object({}),
       annotations: READ_ONLY,
     },
@@ -79,7 +80,7 @@ export function registerBookingTools(server: McpServer, deps: McpBookingDeps) {
       const at = now();
       const services = await chatTools().listServices.execute!({}, exec);
       return result({
-        studio: "Motion Studio, physiotherapy, Prague",
+        studio: `${instance.name}, ${instance.description}`,
         timeZone: deps.timeZone,
         today: localDate(at, deps.timeZone),
         todayLabel: longDate(localDate(at, deps.timeZone)),

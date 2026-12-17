@@ -3,17 +3,19 @@
  * Nothing here is ever sent to the browser.
  */
 
+import { instance } from "@/instance/config";
+
 /** Economical, tool-capable default model, addressed through Vercel AI Gateway. */
 export const DEFAULT_BOOKING_MODEL = "anthropic/claude-haiku-5.5";
 
 /** The same default model, addressed directly on the Anthropic API. */
 export const DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5";
 
-/** Studio timezone used to interpret "today", "Thursday", "afternoon"… */
-export const STUDIO_TIMEZONE = "Europe/Prague";
+/** Studio timezone used to interpret "today", "Thursday", "afternoon"… (from the instance config). */
+export const STUDIO_TIMEZONE = instance.timeZone;
 
 /** How far ahead the agent may search (days, including today). */
-export const SEARCH_HORIZON_DAYS = 31;
+export const SEARCH_HORIZON_DAYS = instance.horizonDays;
 
 /**
  * Where model calls go: `anthropic` calls the Anthropic API directly with

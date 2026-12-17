@@ -1,7 +1,9 @@
 import { tool, type ModelMessage, type ToolApprovalConfiguration, type ToolInputRefinement } from "ai";
 import { z } from "zod";
-import { BookingError, bookingReference, type BookingCapability } from "@/domain/booking";
+import { BookingError, bookingReference, type BookingCapability, type SlotDetails } from "@/domain/booking";
 import { guestNameSchema, idSchema, isoDateSchema } from "@/schemas/booking";
+import { isSameSitePath } from "@/lib/same-site-path";
+import type { BookingReadBackend } from "./backend";
 import { addDays, daysBetween, localDate, longDate, wallDate, wallTime, weekdayOf } from "./calendar";
 import { bookingIdempotencyKey, openBookingAccess, sealBookingAccess } from "./secrets";
 
@@ -13,6 +15,16 @@ import { bookingIdempotencyKey, openBookingAccess, sealBookingAccess } from "./s
 
 /** Hard cap on tool executions per chat request, on top of the step limit. */
 export const MAX_TOOL_CALLS_PER_REQUEST = 8;
+
+/**
+ * Ids the read and handoff tools pass through to the backend. They are opaque
+ * here (a backend may encode its own slot ids); the backend validates them.
+ */
+const backendIdSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9._:~-]+$/, { message: "Must be an id returned by a tool" });
 
 const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, { message: "Must be a time in HH:MM format" });
 
@@ -88,36 +100,32 @@ type Deps = {
   confirmation?: BookingConfirmation;
 };
 
-export function createBookingTools({
-  capability,
-  secret,
-  now,
-  timeZone,
-  horizonDays,
-  sessionAccess,
-  confirmation = { mode: "tool-approval" },
-}: Deps) {
-  let toolCalls = 0;
-  const overLimit = () => ++toolCalls > MAX_TOOL_CALLS_PER_REQUEST;
-  const limitReached = {
-    status: "limit_reached" as const,
-    message: "Too many lookups in one reply. Ask the guest how they would like to continue.",
-  };
-  // Credentials known to this request: earlier turns plus bookings made now.
-  const accessible = [...sessionAccess];
+type ReadToolDeps = {
+  backend: BookingReadBackend;
+  now: () => Date;
+  timeZone: string;
+  horizonDays: number;
+  /** Shared per-request counter (see `createToolCallLimit`). */
+  overLimit: () => boolean;
+};
 
-  const toConfirmed = (booking: Awaited<ReturnType<BookingCapability["getBooking"]>>): ConfirmedBooking => ({
-    reference: bookingReference(booking.id),
-    serviceName: booking.serviceName,
-    providerName: booking.providerName,
-    date: wallDate(booking.startsAtLocal),
-    dateLabel: longDate(wallDate(booking.startsAtLocal)),
-    startTime: wallTime(booking.startsAtLocal),
-    endTime: wallTime(booking.endsAtLocal),
-    timeZone: booking.providerTimezone,
-    guestName: booking.guestName,
-    status: booking.status,
-  });
+const LIMIT_REACHED = {
+  status: "limit_reached" as const,
+  message: "Too many lookups in one reply. Ask the guest how they would like to continue.",
+};
+
+/** Counts tool executions in one request; true once over `MAX_TOOL_CALLS_PER_REQUEST`. */
+export function createToolCallLimit(): () => boolean {
+  let toolCalls = 0;
+  return () => ++toolCalls > MAX_TOOL_CALLS_PER_REQUEST;
+}
+
+/**
+ * The read-only tools (services, days, times), shared by every booking mode.
+ * They need only a `BookingReadBackend`, never a booking credential.
+ */
+export function createReadTools({ backend, now, timeZone, horizonDays, overLimit }: ReadToolDeps) {
+  const limitReached = LIMIT_REACHED;
 
   /** Rejects dates outside [today, today + horizon) in the studio timezone. */
   function checkDate(date: string): string | null {
@@ -130,13 +138,13 @@ export function createBookingTools({
     return null;
   }
 
-  const tools = {
+  return {
     listServices: tool({
       description: "List the services (appointment types) that can be booked.",
       inputSchema: z.object({}),
       execute: async () => {
         if (overLimit()) return limitReached;
-        const services = await capability.listServices();
+        const services = await backend.listServices();
         return {
           status: "ok" as const,
           services: services.map((s) => ({
@@ -153,13 +161,13 @@ export function createBookingTools({
       description:
         "Count free appointments per day for a service, starting today. Use it to find the next days with availability.",
       inputSchema: z.object({
-        serviceId: idSchema.describe("Service id from listServices"),
+        serviceId: backendIdSchema.describe("Service id from listServices"),
         days: z.number().int().min(1).max(14).default(14).describe("How many days to check, starting today"),
       }),
       execute: async ({ serviceId, days }) => {
         if (overLimit()) return limitReached;
         try {
-          const dates = await capability.findAvailableDates(serviceId, days);
+          const dates = await backend.findAvailableDates(serviceId, days);
           return {
             status: "ok" as const,
             timeZone,
@@ -175,7 +183,7 @@ export function createBookingTools({
       description:
         "Find free appointment times for a service on one date (studio local time). Optionally limit to a time window.",
       inputSchema: z.object({
-        serviceId: idSchema.describe("Service id from listServices"),
+        serviceId: backendIdSchema.describe("Service id from listServices"),
         date: isoDateSchema.describe("Date in YYYY-MM-DD, resolved with the calendar in your instructions"),
         from: timeSchema.optional().describe("Earliest start time, HH:MM local, inclusive"),
         to: timeSchema.optional().describe("Latest start time, HH:MM local, exclusive"),
@@ -185,13 +193,13 @@ export function createBookingTools({
         const invalid = checkDate(date);
         if (invalid) return { status: "invalid_date" as const, message: invalid };
         try {
-          const slots = (await capability.findAvailableSlots(serviceId, date)).filter((slot) => {
+          const slots = (await backend.findAvailableSlots(serviceId, date)).filter((slot) => {
             const time = wallTime(slot.startsAtLocal);
             return (!from || time >= from) && (!to || time < to);
           });
           const base = { date, dateLabel: longDate(date), weekday: weekdayOf(date), timeZone, from, to };
           if (slots.length === 0) {
-            const upcoming = await capability.findAvailableDates(serviceId, 14);
+            const upcoming = await backend.findAvailableDates(serviceId, 14);
             return {
               status: "no_availability" as const,
               ...base,
@@ -218,6 +226,39 @@ export function createBookingTools({
         }
       },
     }),
+
+  };
+}
+
+export function createBookingTools({
+  capability,
+  secret,
+  now,
+  timeZone,
+  horizonDays,
+  sessionAccess,
+  confirmation = { mode: "tool-approval" },
+}: Deps) {
+  const overLimit = createToolCallLimit();
+  const limitReached = LIMIT_REACHED;
+  // Credentials known to this request: earlier turns plus bookings made now.
+  const accessible = [...sessionAccess];
+
+  const toConfirmed = (booking: Awaited<ReturnType<BookingCapability["getBooking"]>>): ConfirmedBooking => ({
+    reference: bookingReference(booking.id),
+    serviceName: booking.serviceName,
+    providerName: booking.providerName,
+    date: wallDate(booking.startsAtLocal),
+    dateLabel: longDate(wallDate(booking.startsAtLocal)),
+    startTime: wallTime(booking.startsAtLocal),
+    endTime: wallTime(booking.endsAtLocal),
+    timeZone: booking.providerTimezone,
+    guestName: booking.guestName,
+    status: booking.status,
+  });
+
+  const tools = {
+    ...createReadTools({ backend: capability, now, timeZone, horizonDays, overLimit }),
 
     createBooking: tool({
       description:
@@ -324,20 +365,6 @@ export function createBookingTools({
     }),
   };
 
-  /** Server-validated details of a slot, as the guest will review them. */
-  function reviewOf(slot: Awaited<ReturnType<BookingCapability["getSlot"]>>): BookingReview {
-    const date = wallDate(slot.startsAtLocal);
-    return {
-      serviceName: slot.serviceName,
-      providerName: slot.providerName,
-      date,
-      dateLabel: longDate(date),
-      startTime: wallTime(slot.startsAtLocal),
-      endTime: wallTime(slot.endsAtLocal),
-      timeZone: slot.providerTimezone,
-    };
-  }
-
   /**
    * Text-confirmation channels: validate the request against the real slot and
    * hand it to the channel. The model's own `review` is ignored; the details
@@ -348,7 +375,7 @@ export function createBookingTools({
     guestName: string,
     prepare: (booking: PreparedBooking) => Promise<void>,
   ): Promise<CreateBookingOutput> {
-    let slot: Awaited<ReturnType<BookingCapability["getSlot"]>>;
+    let slot: SlotDetails;
     try {
       slot = await capability.getSlot(slotId);
     } catch (error) {
@@ -408,6 +435,99 @@ export function createBookingTools({
 }
 
 export type BookingTools = ReturnType<typeof createBookingTools>["tools"];
+
+/** Server-validated details of a slot, as the guest will review them. */
+export function reviewOf(slot: SlotDetails): BookingReview {
+  const date = wallDate(slot.startsAtLocal);
+  return {
+    serviceName: slot.serviceName,
+    providerName: slot.providerName,
+    date,
+    dateLabel: longDate(date),
+    startTime: wallTime(slot.startsAtLocal),
+    endTime: wallTime(slot.endsAtLocal),
+    timeZone: slot.providerTimezone,
+  };
+}
+
+/** Output of `openBookingForm` (handoff mode). */
+export type BookingHandoffOutput =
+  | {
+      /** The slot is free: the app shows a button that opens the site's booking form prefilled. */
+      status: "handoff";
+      review: BookingReview;
+      /** Same-site path of the prefilled booking form. Not shown to the model. */
+      formUrl: string;
+    }
+  | { status: "slot_unavailable" | "slot_not_found" | "limit_reached"; message: string };
+
+type HandoffDeps = {
+  backend: BookingReadBackend;
+  now: () => Date;
+  timeZone: string;
+  horizonDays: number;
+  /**
+   * Same-site path of the site's booking form, prefilled with this slot, e.g.
+   * `/?service=…&date=…&slot=…#booking`. Built on the server from the
+   * backend's own slot details, never from model output. Must start with a
+   * single `/` and contain no secrets or personal data.
+   */
+  bookingFormPath: (slot: SlotDetails) => string;
+};
+
+/**
+ * Tools for `handoff` mode: the read tools plus `openBookingForm`. Nothing here
+ * can book, cancel or read a booking; the site's own booking form does that
+ * after the guest enters their details there. The assistant never asks for or
+ * receives personal data.
+ */
+export function createHandoffTools({ backend, now, timeZone, horizonDays, bookingFormPath }: HandoffDeps) {
+  const overLimit = createToolCallLimit();
+  const tools = {
+    ...createReadTools({ backend, now, timeZone, horizonDays, overLimit }),
+
+    openBookingForm: tool({
+      description:
+        "Open the booking form for a slot the guest has chosen. Nothing is booked: the app shows the guest a button to the booking form with this slot filled in, and they complete the booking there. Requires a slotId from findAvailableSlots.",
+      inputSchema: z.object({
+        slotId: backendIdSchema.describe("slotId from findAvailableSlots"),
+      }),
+      execute: async ({ slotId }): Promise<BookingHandoffOutput> => {
+        if (overLimit()) return LIMIT_REACHED;
+        let slot: SlotDetails;
+        try {
+          slot = await backend.getSlot(slotId);
+        } catch (error) {
+          if (error instanceof BookingError && (error.code === "SLOT_NOT_FOUND" || error.code === "INVALID_INPUT")) {
+            return { status: "slot_not_found", message: "That slot does not exist. Nothing was booked." };
+          }
+          throw error;
+        }
+        if (!slot.available) {
+          return { status: "slot_unavailable", message: "That time is no longer available. Nothing was booked." };
+        }
+        const formUrl = bookingFormPath(slot);
+        if (!isSameSitePath(formUrl)) throw new Error("bookingFormPath must return a same-site path");
+        return { status: "handoff", review: reviewOf(slot), formUrl };
+      },
+      // The model learns what was offered, not the link (it must not paste or alter it).
+      toModelOutput: ({ output }) => {
+        if (output.status !== "handoff") return { type: "json", value: output };
+        return {
+          type: "json",
+          value: {
+            status: output.status,
+            review: output.review,
+            message: "The guest now sees a button to the booking form with this slot filled in. Nothing is booked yet.",
+          },
+        };
+      },
+    }),
+  };
+  return { tools };
+}
+
+export type HandoffTools = ReturnType<typeof createHandoffTools>["tools"];
 
 /** True when `messages` already contain the approval request for this tool call. */
 function isReturningApproval(messages: ModelMessage[], toolCallId: string): boolean {

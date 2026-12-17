@@ -12,7 +12,7 @@ import {
 } from "@/lib/booking-client";
 import { AvailableSlots, SlotsSkeleton } from "./AvailableSlots";
 import { BookingConfirmation } from "./BookingConfirmation";
-import { attemptFor, bookingFlowReducer, initialBookingFlowState } from "./booking-flow";
+import { attemptFor, bookingFlowReducer, initialBookingFlowState, preselectionFromSearch } from "./booking-flow";
 import { DateSelector } from "./DateSelector";
 import { ErrorMessage, Notice, StepHeading } from "./feedback";
 import { formatDate, formatTime } from "./format";
@@ -36,6 +36,12 @@ export function BookingWidget({ client: injectedClient, generateKey = newIdempot
   const submitting = useRef(false);
 
   const { serviceId, date, servicesRequest, availabilityRequest } = state;
+
+  // A slot handed over by the chat assistant (handoff mode): ?service=…&date=…&slot=…
+  useEffect(() => {
+    const preselect = preselectionFromSearch(window.location.search);
+    if (preselect) dispatch({ type: "preselect/requested", preselect });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
