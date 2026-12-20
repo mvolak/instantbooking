@@ -75,15 +75,17 @@ The AI core depends only on a **backend port**:
 
 ## Milestones
 
-### M6: AI component for Redpoint (v1, handoff)
+### M6: AI component for Redpoint (v1, handoff) ✅
+
+Done on 2026-12-20 apart from the optional 6.4, which is deferred. Nothing is merged or live for real patients yet: the work sits on instantbooking `m6-ai-component` and redpoint-clinic `feature/ai-booking`, and goes live only after the shared prerequisites below.
 
 | # | Task | Where |
 |---|---|---|
 | 6.1 ✅ | **Make the core portable** (done, branch `m6-ai-component`): a backend port, instance config (name, language, time zone, persona, contact, links), and the handoff commit mode. The current instantbooking behaviour keeps passing all tests. | instantbooking, branch `m6-ai-component` |
 | 6.2 ✅ | **Redpoint adapter** (done, redpoint-clinic `feature/ai-booking`): core copied into `ai/` (from `377b1da`, diff table in `ai/README.md`), port implemented on the public `@booking/*` domain functions with no actor, Czech date labels, slug ids, wizard link `/rezervace?service=&therapist=&start=`. Read-only; smoke-tested on the local seeded DB. | redpoint-clinic, branch `feature/ai-booking` |
 | 6.3 ✅ | **Embed** (done, redpoint-clinic `5e70f13`): a collapsible "Najít termín s asistentem (beta)" chat panel on `/rezervace`, `/api/rezervace/ai/chat` (same-origin check, DB-backed per-IP and global daily rate limits, validated history, read tools plus handoff only), the wizard accepting a preselected time (`?service=&therapist=&start=`), Czech persona and texts, booking-path security headers on the new route. Off unless `AI_BOOKING_ENABLED=true` and a model key are set. | redpoint-clinic, same branch |
-| 6.4 | **MCP for Redpoint** (optional in v1): `/api/mcp` and `llms.txt` with the same read tools and a handoff link. | redpoint-clinic, same branch |
-| 6.5 ✅ | **Staging deployment** (done): https://redpoint-ai-staging.vercel.app, Vercel project `mvolaks-projects/redpoint-ai-staging` deployed via the CLI from a worktree of `feature/ai-booking` (`5e70f13`), kept apart from the live clinic project. A separate EU Supabase project with synthetic seed data; Anthropic key; SMTP via Resend with all mail redirected; per-IP rate limits in the database; `noindex`. Hobby plan: the outbox cron runs daily (staging-only `vercel.json` edit). Verified live: chat → services → slots → handoff link, origin check 403. | Vercel |
+| 6.4 ⏸ | **MCP for Redpoint** (optional in v1, deferred): `/api/mcp` and `llms.txt` with the same read tools and a handoff link. | redpoint-clinic, same branch |
+| 6.5 ✅ | **Staging deployment** (done): https://redpoint-ai-staging.vercel.app, Vercel project `mvolaks-projects/redpoint-ai-staging` deployed via the CLI from a worktree of `feature/ai-booking` (`5e70f13`), kept apart from the live clinic project. A separate EU Supabase project with synthetic seed data; Anthropic key; SMTP via Resend with all mail redirected; per-IP rate limits in the database; `noindex`. Hobby plan: the outbox cron runs daily (staging-only `vercel.json` edit). Verified live: chat → services → slots → handoff link, origin check 403. Staff logins linked (admin, reception, therapist) and a staff-only **Docs** admin section with the booking guide (`e09db53`, `f376582`). | Vercel |
 
 **Shared prerequisites for real patients:** these belong to the Redpoint booking itself, regardless of the AI. They are already its listed open decisions:
 
