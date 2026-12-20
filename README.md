@@ -63,7 +63,7 @@ src/
 │   ├── backend.ts           #   BookingReadBackend: the port a site adapter implements
 │   ├── booking-tools.ts     #   AI SDK tools, approval policy, input refinement
 │   ├── booking-agent.ts     #   streamText turn → UI message stream
-│   ├── channel-agent.ts     #   generateText turn for message channels (X), same tools/rules
+│   ├── channel-agent.ts     #   generateText turn for message channels (X, Telegram), same tools/rules
 │   ├── booking-instructions.ts  # system prompt with an authoritative calendar, per channel
 │   ├── chat-handler.ts      #   POST /api/chat: config, rate limit, validation, bounds
 │   ├── secrets.ts           #   approval signing, idempotency keys, sealed credentials
@@ -82,19 +82,23 @@ src/
 │   ├── mcp-server.ts        #   tools + instructions (reuses the chat's booking tools)
 │   ├── booking-requests.ts  #   prepare → guest confirms on the website, once
 │   └── runtime.ts           #   wiring, rate limits, link origin, MCP_SERVER switch
-├── channels/                # Chat channels (M5)
+├── channels/                # Chat channels (M5, M6.6a)
 │   ├── principal.ts         #   ChannelPrincipal: verified external user
 │   ├── booking-approvals.ts #   server-enforced CONFIRM/CANCEL state machine
+│   ├── dm-conversation.ts   #   shared private-chat policy: opt-out, limits, history, CONFIRM, handoff link
+│   ├── text-format.ts       #   plain-text replies and fixed messages (translatable)
+│   ├── channel-runtime.ts   #   shared production wiring (model, capability, state, origin)
+│   ├── telegram/            #   Telegram: config (off / polling / webhook), bot, runtime
 │   └── x/
 │       ├── config.ts        #   X_CHANNEL_MODE off / simulator / live
 │       ├── bot.ts           #   Chat SDK + official X adapter wiring
-│       ├── conversation.ts  #   channel policy: DMs vs mentions, opt-out, limits, history
+│       ├── conversation.ts  #   shared DM flow + X-only public mentions
 │       ├── format.ts        #   plain-text X presentation
 │       ├── runtime.ts       #   production wiring (Postgres state, capability, model)
 │       └── simulator/       #   signed event builders, fake X API, dev simulator
 ├── infrastructure/db/channel-repository.ts  # conversations, approvals, grants, events
 ├── app/api/                 # REST adapter: thin Route Handlers → capability (+ /api/chat,
-│                            # /api/webhooks/x, /api/dev/x-sim in simulator mode)
+│                            # /api/webhooks/x, /api/webhooks/telegram, /api/dev/x-sim in simulator mode)
 ├── app/page.tsx             # landing page (static content + booking widget)
 ├── lib/booking-client.ts    # typed, framework-free client for the REST API
 └── components/
@@ -737,6 +741,15 @@ Set up as for M3, then in the chat:
   double booking.
 - **H. Plain conversation:** "What's a physiotherapy consultation?" gives a text
   answer with no card.
+
+## Telegram channel (M6.6a)
+
+Private Telegram chats use the same shared private-chat flow as X DMs
+(`channels/dm-conversation.ts`): in-chat mode books on the guest's CONFIRM,
+handoff mode (`AI_BOOKING_MODE=handoff`) replies with a server-built link to the
+booking form. Groups are ignored. Off by default; `TELEGRAM_CHANNEL_MODE=polling`
+for local development (no public URL), `webhook` when deployed. Setup and
+security notes: [docs/telegram-setup.md](docs/telegram-setup.md).
 
 ## X channel (M5)
 

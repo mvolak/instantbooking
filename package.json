@@ -20,12 +20,14 @@
     "db:reset": "supabase db reset",
     "db:migrate": "supabase migration up",
     "db:seed:demo": "node --env-file-if-exists=.env.local scripts/seed-demo.mts",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "telegram:webhook": "node --env-file-if-exists=.env.local scripts/telegram-webhook.mts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.121",
     "@ai-sdk/react": "^4.0.170",
     "@chat-adapter/state-pg": "^4.44.0",
+    "@chat-adapter/telegram": "^4.44.0",
     "@chat-adapter/x": "^4.44.0",
     "@json-render/core": "^0.22.0",
     "@json-render/react": "^0.22.0",

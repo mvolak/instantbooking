@@ -87,6 +87,19 @@ Done on 2026-12-20 apart from the optional 6.4, which is deferred. Nothing is me
 | 6.4 ⏸ | **MCP for Redpoint** (optional in v1, deferred): `/api/mcp` and `llms.txt` with the same read tools and a handoff link. | redpoint-clinic, same branch |
 | 6.5 ✅ | **Staging deployment** (done): https://redpoint-ai-staging.vercel.app, Vercel project `mvolaks-projects/redpoint-ai-staging` deployed via the CLI from a worktree of `feature/ai-booking` (`5e70f13`), kept apart from the live clinic project. A separate EU Supabase project with synthetic seed data; Anthropic key; SMTP via Resend with all mail redirected; per-IP rate limits in the database; `noindex`. Hobby plan: the outbox cron runs daily (staging-only `vercel.json` edit). Verified live: chat → services → slots → handoff link, origin check 403. Staff logins linked (admin, reception, therapist) and a staff-only **Docs** admin section with the booking guide (`e09db53`, `f376582`). | Vercel |
 
+### M6.6: Messaging channels for Redpoint
+
+Besides the website, patients find a slot through a chat app. The same agent, rules and handoff flow apply: the bot replies with the prefilled `/rezervace?...` link, and the patient confirms in the existing form with the email code. The channels use the Vercel Chat SDK adapters already used for X (M5).
+
+| # | Task | Where |
+|---|---|---|
+| 6.6a ✅ | **Generic channel layer + Telegram** (done, branch `m6-ai-component`; tested against a fake Bot API, live bot test pending): a shared private-chat flow for every messaging channel (opt-out, rate limits, history, server-checked CONFIRM, and in handoff mode a server-built booking-form link); X uses it unchanged. Telegram adapter with webhook (secret token) and local polling, private chats only, `channel_*` tables widened to `telegram`. Guide: `docs/telegram-setup.md`. | instantbooking |
+| 6.6b | **Redpoint adoption:** copy the channel layer into `ai/`, Czech fixed replies, channel tables in Redpoint's database, webhook routes off by default. | redpoint-clinic, `feature/ai-booking` |
+| 6.6c | **Telegram bot on staging**, limited to testers with `TELEGRAM_ALLOWED_USER_IDS`. | Vercel staging |
+| 6.6d | **WhatsApp** (Cloud API adapter): first with Meta's test number on staging, then the clinic's own number once business verification is done. The clinic's prerequisites run in parallel: `docs/whatsapp-prerequisites.md`. | instantbooking, then redpoint-clinic |
+
+Later: Messenger/Instagram (same Meta portfolio), SMS. Teams belongs to staff (M7/M8).
+
 **Shared prerequisites for real patients:** these belong to the Redpoint booking itself, regardless of the AI. They are already its listed open decisions:
 
 - the real catalogue, therapists and hours;

@@ -133,8 +133,8 @@ describe("Channel instructions", () => {
   });
 
   it("gives X DMs text confirmation and X public replies no booking at all", () => {
-    expect(bookingInstructions({ ...base, channel: "x-dm" })).toContain("reply CONFIRM or CANCEL");
-    const publicRules = bookingInstructions({ ...base, channel: "x-public", botHandle: "MotionStudioBot" });
+    expect(bookingInstructions({ ...base, channel: "dm", platform: "x" })).toContain("reply CONFIRM or CANCEL");
+    const publicRules = bookingInstructions({ ...base, channel: "public", botHandle: "MotionStudioBot" });
     expect(publicRules).toContain("Everything you write is public");
     expect(publicRules).toContain("send us a direct message (you are @MotionStudioBot)");
     expect(publicRules).not.toContain("createBooking");

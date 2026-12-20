@@ -2,12 +2,12 @@ import type { Sql } from "postgres";
 import type { ModelMessage } from "ai";
 
 /**
- * Persistence for chat channels (M5: X). Conversation history, text-based
+ * Persistence for chat channels (X, Telegram). Conversation history, text-based
  * booking approvals, booking access grants, opt-outs and event metadata.
  * Booking itself always goes through the booking capability.
  */
 
-export type ChannelName = "x";
+export type ChannelName = "x" | "telegram";
 export type EventKind = "dm" | "mention";
 
 /** Who an approval or grant belongs to: a verified sender in one thread. */

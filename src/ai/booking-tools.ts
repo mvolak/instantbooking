@@ -473,6 +473,8 @@ type HandoffDeps = {
    * single `/` and contain no secrets or personal data.
    */
   bookingFormPath: (slot: SlotDetails) => string;
+  /** Called with each accepted slot, e.g. so a text channel can send the link itself. */
+  onHandoff?: (handoff: { review: BookingReview; formUrl: string }) => void;
 };
 
 /**
@@ -481,7 +483,7 @@ type HandoffDeps = {
  * after the guest enters their details there. The assistant never asks for or
  * receives personal data.
  */
-export function createHandoffTools({ backend, now, timeZone, horizonDays, bookingFormPath }: HandoffDeps) {
+export function createHandoffTools({ backend, now, timeZone, horizonDays, bookingFormPath, onHandoff }: HandoffDeps) {
   const overLimit = createToolCallLimit();
   const tools = {
     ...createReadTools({ backend, now, timeZone, horizonDays, overLimit }),
@@ -508,7 +510,9 @@ export function createHandoffTools({ backend, now, timeZone, horizonDays, bookin
         }
         const formUrl = bookingFormPath(slot);
         if (!isSameSitePath(formUrl)) throw new Error("bookingFormPath must return a same-site path");
-        return { status: "handoff", review: reviewOf(slot), formUrl };
+        const review = reviewOf(slot);
+        onHandoff?.({ review, formUrl });
+        return { status: "handoff", review, formUrl };
       },
       // The model learns what was offered, not the link (it must not paste or alter it).
       toModelOutput: ({ output }) => {
